@@ -1,0 +1,275 @@
+package dev.entityrendercontrol;
+
+import static dev.entityrendercontrol.RenderControl.preferences;
+import static dev.entityrendercontrol.RenderControl.tr;
+
+import java.text.Collator;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.TreeSet;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.CommonComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.MobCategory;
+import com.mojang.blaze3d.platform.InputConstants;
+
+final class ControlScreen extends Screen {
+    private final Screen parent;
+    private List<EntityOption> options;
+    private EntityList list;
+    private Button global;
+    private String query = "";
+    private String namespace = "";
+    private String category = "";
+    private Component counter;
+    private boolean saved = true;
+    private int left;
+    private int panelWidth;
+
+    ControlScreen(Screen parent) {
+        super(tr("title"));
+        this.parent = parent;
+    }
+
+    @Override
+    protected void init() {
+        panelWidth = Math.min(620, width - 16);
+        left = (width - panelWidth) / 2;
+        Collator order = Collator.getInstance(Locale.forLanguageTag(minecraft.options.languageCode.replace('_', '-')));
+        options = new ArrayList<>();
+        var namespaces = new TreeSet<String>();
+        BuiltInRegistries.ENTITY_TYPE.forEach(type -> {
+            var id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            String name = type.getDescription().getString();
+            if (name.equals(type.getDescriptionId())) {
+                name = id.getPath().replace('_', ' ');
+            }
+            options.add(new EntityOption(id.toString(), name, id.getNamespace(), type.getCategory().getSerializedName(),
+                    normalize(name + " " + id)));
+            namespaces.add(id.getNamespace());
+        });
+        options.sort(Comparator.comparing(EntityOption::name, order).thenComparing(EntityOption::id));
+
+        int half = (panelWidth - 4) / 2;
+        int third = (panelWidth - 8) / 3;
+        global = button(RenderControl.status(), left, 25, half, () -> {
+            saved = RenderControl.toggle(minecraft);
+            refreshStatus();
+        });
+        button(tr("profiles"), left + half + 4, 25, panelWidth - half - 4,
+                () -> minecraft.gui.setScreen(new ProfileScreen(this)));
+        var search = new EditBox(font, left, 49, panelWidth, 20, tr("search"));
+        search.setHint(tr("search"));
+        search.setValue(query);
+        addRenderableWidget(search);
+
+        var categories = new ArrayList<>(List.of(""));
+        Arrays.stream(MobCategory.values()).map(MobCategory::getSerializedName).forEach(categories::add);
+        addRenderableWidget(CycleButton.<String>builder(
+                value -> value.isEmpty() ? tr("all") : tr("category." + value), category)
+                .withValues(categories).create(left, 73, half, 20, tr("category"), (button, value) -> {
+                    category = value;
+                    filter();
+                }));
+
+        var mods = new ArrayList<>(List.of(""));
+        mods.addAll(namespaces);
+        addRenderableWidget(CycleButton.<String>builder(
+                value -> value.isEmpty() ? tr("all") : Component.literal(value), namespace)
+                .withValues(mods).create(left + half + 4, 73, panelWidth - half - 4, 20,
+                        tr("namespace"), (button, value) -> {
+                            namespace = value;
+                            filter();
+                        }));
+
+        list = addRenderableWidget(new EntityList(panelWidth, Math.max(1, height - 164)));
+        list.setX(left);
+        search.setResponder(value -> {
+            query = value;
+            filter();
+        });
+        button(tr("show_all"), left, height - 48, third, () -> updateAll(false, false));
+        button(tr("hide_all"), left + third + 4, height - 48, third, () -> updateAll(true, false));
+        button(tr("reset"), left + 2 * (third + 4), height - 48, panelWidth - 2 * (third + 4),
+                () -> updateAll(false, true));
+        button(CommonComponents.GUI_DONE, left, height - 24, panelWidth, this::onClose);
+        filter();
+        refreshStatus();
+    }
+
+    private Button button(Component label, int x, int y, int w, Runnable action) {
+        return addRenderableWidget(Button.builder(label, button -> action.run()).bounds(x, y, w, 20).build());
+    }
+
+    private void filter() {
+        String needle = normalize(query.strip());
+        list.replaceEntries(options.stream()
+                .filter(option -> category.isEmpty() || category.equals(option.category()))
+                .filter(option -> namespace.isEmpty() || namespace.equals(option.namespace()))
+                .filter(option -> option.searchText().contains(needle))
+                .map(Row::new).toList());
+        list.setScrollAmount(0);
+    }
+
+    private void updateAll(boolean hide, boolean reset) {
+        if (reset) {
+            preferences.hidden().clear();
+        } else {
+            for (var option : options) {
+                if (hide) {
+                    preferences.hidden().add(option.id());
+                } else {
+                    preferences.hidden().remove(option.id());
+                }
+            }
+        }
+        changed();
+    }
+
+    private void changed() {
+        saved = RenderControl.commit();
+        refreshStatus();
+    }
+
+    private void refreshStatus() {
+        counter = saved ? tr("hidden_count", preferences.hidden().size(), ProfileScreen.label(preferences.active))
+                : tr("save_error");
+        global.setMessage(RenderControl.status());
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int x, int y, float delta) {
+        graphics.fill(0, 0, width, height, 0xee101319);
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float delta) {
+        super.extractRenderState(graphics, x, y, delta);
+        graphics.text(font, title, left, 10, 0xfff4f7fb);
+        graphics.fill(left, 21, left + panelWidth, 22, 0xff4b9e92);
+        graphics.text(font, fit(counter.getString(), panelWidth), left, height - 61,
+                saved ? 0xffacbecb : 0xffff9292);
+        if (list.children().isEmpty()) {
+            graphics.centeredText(font, tr("empty"), width / 2, 109, 0xffacbecb);
+        }
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if ((!(getFocused() instanceof EditBox) || event.key() >= InputConstants.KEY_F1)
+                && RenderControl.toggleKey.matches(event)) {
+            saved = RenderControl.toggle(minecraft);
+            refreshStatus();
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
+    public void onClose() {
+        minecraft.gui.setScreen(parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    private static String normalize(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+    }
+
+    private String fit(String value, int space) {
+        if (font.width(value) <= space) {
+            return value;
+        }
+        return font.plainSubstrByWidth(value, Math.max(0, space - font.width("…"))) + "…";
+    }
+
+    private record EntityOption(String id, String name, String namespace, String category, String searchText) {}
+
+    private final class EntityList extends ObjectSelectionList<Row> {
+        EntityList(int w, int h) {
+            super(ControlScreen.this.minecraft, w, h, 97, 29);
+            centerListVertically = false;
+        }
+
+        @Override
+        public int getRowWidth() {
+            return width - 16;
+        }
+
+        @Override
+        public int scrollBarX() {
+            return getX() + width - 6;
+        }
+    }
+
+    private final class Row extends ObjectSelectionList.Entry<Row> {
+        private final EntityOption option;
+        private final String name;
+        private final String id;
+        private final Component visible = tr("visible");
+        private final Component hidden = tr("hidden");
+
+        Row(EntityOption option) {
+            this.option = option;
+            name = fit(option.name(), list.getRowWidth() - 77);
+            id = fit(option.id(), list.getRowWidth() - 77);
+        }
+
+        private boolean isHidden() {
+            return preferences.hidden().contains(option.id());
+        }
+
+        private boolean toggle() {
+            if (!preferences.hidden().remove(option.id())) {
+                preferences.hidden().add(option.id());
+            }
+            changed();
+            return true;
+        }
+
+        @Override
+        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            return event.button() == InputConstants.MOUSE_BUTTON_LEFT && toggle();
+        }
+
+        @Override
+        public boolean keyPressed(KeyEvent event) {
+            return (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_SPACE
+                    || event.key() == InputConstants.KEY_NUMPADENTER) && toggle();
+        }
+
+        @Override
+        public Component getNarration() {
+            return tr("row", option.name(), option.id(), isHidden() ? hidden : visible);
+        }
+
+        @Override
+        public void extractContent(GuiGraphicsExtractor graphics, int mx, int my, boolean hovered, float delta) {
+            int x = getContentX();
+            int y = getContentY();
+            int end = getContentRight();
+            boolean off = isHidden();
+            graphics.fill(x, y, end, getContentBottom(), hovered || isFocused() ? 0xff303c49 : 0xff202833);
+            graphics.text(font, name, x + 5, y + 3, 0xfff4f7fb);
+            graphics.text(font, id, x + 5, y + 13, 0xffacbecb);
+            graphics.fill(end - 63, y + 4, end - 4, getContentBottom() - 4, off ? 0xff4e3440 : 0xff224941);
+            graphics.centeredText(font, off ? hidden : visible, end - 33, getContentYMiddle() - 4,
+                    off ? 0xffffb4c8 : 0xffa3f4dd);
+        }
+    }
+}
