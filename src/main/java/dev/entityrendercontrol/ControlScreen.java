@@ -9,6 +9,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import net.minecraft.world.entity.EntityType;
 import java.util.Locale;
 import java.util.TreeSet;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -33,6 +36,14 @@ final class ControlScreen extends Screen {
     private String query = "";
     private String namespace = "";
     private String category = "";
+    private static final List<Integer> RANGES = List.of(0, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512);
+    private String state = "all";
+    private final Map<EntityType<?>, Counts> counts = new IdentityHashMap<>();
+    private int ticks;
+    private static final class Counts {
+        int loaded;
+        int blocked;
+    }
     private Component counter;
     private boolean saved = true;
     private int left;
@@ -56,7 +67,7 @@ final class ControlScreen extends Screen {
             if (name.equals(type.getDescriptionId())) {
                 name = id.getPath().replace('_', ' ');
             }
-            options.add(new EntityOption(id.toString(), name, id.getNamespace(), type.getCategory().getSerializedName(),
+            options.add(new EntityOption(type, id.toString(), name, id.getNamespace(), type.getCategory().getSerializedName(),
                     normalize(name + " " + id)));
             namespaces.add(id.getNamespace());
         });
@@ -70,10 +81,16 @@ final class ControlScreen extends Screen {
         });
         button(tr("profiles"), left + half + 4, 25, panelWidth - half - 4,
                 () -> minecraft.gui.setScreen(new ProfileScreen(this)));
-        var search = new EditBox(font, left, 49, panelWidth, 20, tr("search"));
+        var search = new EditBox(font, left, 49, panelWidth - 104, 20, tr("search"));
         search.setHint(tr("search"));
         search.setValue(query);
         addRenderableWidget(search);
+        addRenderableWidget(CycleButton.<String>builder(RenderControl::tr, state)
+                .withValues(List.of("all", "visible", "hidden")).displayOnlyValue()
+                .create(left + panelWidth - 100, 49, 100, 20, tr("state"), (button, value) -> {
+                    state = value;
+                    filter();
+                }));
 
         var categories = new ArrayList<>(List.of(""));
         Arrays.stream(MobCategory.values()).map(MobCategory::getSerializedName).forEach(categories::add);
@@ -119,6 +136,7 @@ final class ControlScreen extends Screen {
                 .filter(option -> category.isEmpty() || category.equals(option.category()))
                 .filter(option -> namespace.isEmpty() || namespace.equals(option.namespace()))
                 .filter(option -> option.searchText().contains(needle))
+                .filter(option -> state.equals("all") || preferences.hidden().contains(option.id()) == state.equals("hidden"))
                 .map(Row::new).toList());
         list.setScrollAmount(0);
     }
@@ -126,37 +144,54 @@ final class ControlScreen extends Screen {
     private void updateAll(boolean hide, boolean reset) {
         if (reset) {
             preferences.hidden().clear();
+            preferences.limits().clear();
         } else {
-            for (var option : options) {
-                if (hide) {
-                    preferences.hidden().add(option.id());
-                } else {
-                    preferences.hidden().remove(option.id());
-                }
-            }
+            preferences.setHidden(list.children().stream().map(row -> row.option.id()).toList(), hide);
         }
         changed();
     }
 
     private void changed() {
         saved = RenderControl.commit();
+        if (!state.equals("all")) filter();
         refreshStatus();
     }
 
+    @Override
+    public void tick() {
+        super.tick();
+        if (++ticks % 10 == 0) refreshStatus();
+    }
+
     private void refreshStatus() {
-        counter = saved ? tr("hidden_count", preferences.hidden().size(), ProfileScreen.label(preferences.active))
+        counts.clear();
+        int loaded = 0;
+        int blocked = 0;
+        if (minecraft.level != null) {
+            var camera = minecraft.gameRenderer.mainCamera().position();
+            for (var entity : minecraft.level.entitiesForRendering()) {
+                var count = counts.computeIfAbsent(entity.getType(), key -> new Counts());
+                count.loaded++;
+                loaded++;
+                if (RenderControl.hidden(entity, camera.x, camera.y, camera.z)) {
+                    count.blocked++;
+                    blocked++;
+                }
+            }
+        }
+        counter = saved ? tr("counts", loaded, blocked, ProfileScreen.label(preferences.active))
                 : tr("save_error");
         global.setMessage(RenderControl.status());
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int x, int y, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, width, height, 0xee101319);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float delta) {
-        super.extractRenderState(graphics, x, y, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.text(font, title, left, 10, 0xfff4f7fb);
         graphics.fill(left, 21, left + panelWidth, 22, 0xff4b9e92);
         graphics.text(font, fit(counter.getString(), panelWidth), left, height - 61,
@@ -198,7 +233,7 @@ final class ControlScreen extends Screen {
         return font.plainSubstrByWidth(value, Math.max(0, space - font.width("…"))) + "…";
     }
 
-    private record EntityOption(String id, String name, String namespace, String category, String searchText) {}
+    private record EntityOption(EntityType<?> type, String id, String name, String namespace, String category, String searchText) {}
 
     private final class EntityList extends ObjectSelectionList<Row> {
         EntityList(int w, int h) {
@@ -226,8 +261,8 @@ final class ControlScreen extends Screen {
 
         Row(EntityOption option) {
             this.option = option;
-            name = fit(option.name(), list.getRowWidth() - 77);
-            id = fit(option.id(), list.getRowWidth() - 77);
+            name = fit(option.name(), list.getRowWidth() - 188);
+            id = fit(option.id(), list.getRowWidth() - 188);
         }
 
         private boolean isHidden() {
@@ -244,11 +279,27 @@ final class ControlScreen extends Screen {
 
         @Override
         public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+            if (event.x() >= getContentRight() - 119 && event.x() < getContentRight() - 64) {
+                if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) return cycleRange(1);
+                if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) return cycleRange(-1);
+            }
             return event.button() == InputConstants.MOUSE_BUTTON_LEFT && toggle();
+        }
+
+        private boolean cycleRange(int step) {
+            int index = RANGES.indexOf(preferences.limits().getOrDefault(option.id(), 0));
+            int next = RANGES.get(Math.floorMod(index + step, RANGES.size()));
+            if (next == 0) preferences.limits().remove(option.id());
+            else preferences.limits().put(option.id(), next);
+            saved = RenderControl.commit();
+            refreshStatus();
+            return true;
         }
 
         @Override
         public boolean keyPressed(KeyEvent event) {
+            if (event.key() == InputConstants.KEY_RIGHT) return cycleRange(1);
+            if (event.key() == InputConstants.KEY_LEFT) return cycleRange(-1);
             return (event.key() == InputConstants.KEY_RETURN || event.key() == InputConstants.KEY_SPACE
                     || event.key() == InputConstants.KEY_NUMPADENTER) && toggle();
         }
@@ -259,7 +310,7 @@ final class ControlScreen extends Screen {
         }
 
         @Override
-        public void extractContent(GuiGraphicsExtractor graphics, int mx, int my, boolean hovered, float delta) {
+        public void extractContent(GuiGraphicsExtractor graphics, boolean hovered) {
             int x = getContentX();
             int y = getContentY();
             int end = getContentRight();
@@ -267,6 +318,13 @@ final class ControlScreen extends Screen {
             graphics.fill(x, y, end, getContentBottom(), hovered || isFocused() ? 0xff303c49 : 0xff202833);
             graphics.text(font, name, x + 5, y + 3, 0xfff4f7fb);
             graphics.text(font, id, x + 5, y + 13, 0xffacbecb);
+            var count = counts.get(option.type());
+            String totals = count == null ? "0/0" : count.loaded + "/" + count.blocked;
+            graphics.centeredText(font, fit(totals, 52), end - 146, getContentYMiddle() - 4, 0xffacbecb);
+            var limit = preferences.limits().get(option.id());
+            graphics.fill(end - 119, y + 4, end - 65, getContentBottom() - 4, 0xff273951);
+            graphics.centeredText(font, limit == null ? tr("range") : tr("blocks", limit),
+                    end - 92, getContentYMiddle() - 4, 0xffb7daff);
             graphics.fill(end - 63, y + 4, end - 4, getContentBottom() - 4, off ? 0xff4e3440 : 0xff224941);
             graphics.centeredText(font, off ? hidden : visible, end - 33, getContentYMiddle() - 4,
                     off ? 0xffffb4c8 : 0xffa3f4dd);

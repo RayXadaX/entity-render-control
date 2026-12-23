@@ -11,9 +11,9 @@
   },
   "mixins": ["entity_render_control.mixins.json"],
   "depends": {
-    "fabricloader": ">=0.19.5",
-    "fabric-api": ">=0.166.0",
-    "minecraft": "26.3",
+    "fabricloader": ">=0.20.1",
+    "fabric-api": ">=0.170.1",
+    "minecraft": "26.4.1",
     "java": ">=25"
   },
   "suggests": { "modmenu": "*" }

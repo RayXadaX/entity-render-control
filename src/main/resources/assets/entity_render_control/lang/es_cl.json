@@ -16,10 +16,9 @@
   "entity_render_control.category": "Categoría",
   "entity_render_control.namespace": "Mod",
   "entity_render_control.all": "Todos",
-  "entity_render_control.show_all": "Mostrar todo",
-  "entity_render_control.hide_all": "Ocultar todo",
+  "entity_render_control.show_all": "Mostrar lista",
+  "entity_render_control.hide_all": "Ocultar lista",
   "entity_render_control.reset": "Restablecer",
-  "entity_render_control.hidden_count": "%s ocultas · %s",
   "entity_render_control.empty": "No hay entidades que coincidan",
   "entity_render_control.visible": "Visible",
   "entity_render_control.hidden": "Oculta",
@@ -35,5 +34,9 @@
   "entity_render_control.category.misc": "Varias",
   "key.category.entity_render_control.controls": "Entity Render Control",
   "key.entity_render_control.panel": "Abrir ajustes de entidades",
-  "key.entity_render_control.toggle": "Activar/desactivar filtros"
+  "key.entity_render_control.toggle": "Activar/desactivar filtros",
+  "entity_render_control.state": "Estado",
+  "entity_render_control.counts": "%s cargadas / %s bloqueadas · %s",
+  "entity_render_control.range": "Dist. ∞",
+  "entity_render_control.blocks": "%s bl."
 }

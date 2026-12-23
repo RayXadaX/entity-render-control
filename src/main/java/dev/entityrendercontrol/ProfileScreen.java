@@ -4,7 +4,6 @@ import static dev.entityrendercontrol.RenderControl.preferences;
 import static dev.entityrendercontrol.RenderControl.tr;
 
 import java.util.ArrayList;
-import java.util.TreeSet;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
@@ -49,8 +48,7 @@ final class ProfileScreen extends Screen {
         button(tr("delete"), x + 2 * (third + 4), y + 52, w - 2 * (third + 4),
                 () -> minecraft.gui.setScreen(new net.minecraft.client.gui.screens.ConfirmScreen(confirmed -> {
                     if (confirmed) {
-                        preferences.profiles.remove(preferences.active);
-                        preferences.active = Preferences.DEFAULT;
+                        preferences.removeActive();
                         message = savedMessage();
                     }
                     minecraft.gui.setScreen(this);
@@ -79,12 +77,7 @@ final class ProfileScreen extends Screen {
             message = tr("invalid_profile");
             return;
         }
-        var contents = new TreeSet<>(preferences.hidden());
-        if (rename) {
-            preferences.profiles.remove(preferences.active);
-        }
-        preferences.profiles.put(value, contents);
-        preferences.active = value;
+        preferences.storeProfile(value, rename);
         finish();
     }
 
@@ -98,13 +91,13 @@ final class ProfileScreen extends Screen {
     }
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor graphics, int x, int y, float delta) {
+    public void extractBackground(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, width, height, 0xee101319);
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float delta) {
-        super.extractRenderState(graphics, x, y, delta);
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, height / 2 - 70, 0xfff4f7fb);
         graphics.centeredText(font, message, width / 2, height / 2 + 27, 0xffffb4c8);
     }

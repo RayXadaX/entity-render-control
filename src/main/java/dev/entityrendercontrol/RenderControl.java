@@ -1,9 +1,9 @@
 package dev.entityrendercontrol;
 
 import java.nio.file.Path;
-import java.util.Collections;
+import java.util.Map;
+import net.minecraft.world.entity.Entity;
 import java.util.IdentityHashMap;
-import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -20,7 +20,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 public final class RenderControl implements ClientModInitializer {
     static final String ID = "entity_render_control";
     private static final Path PATH = FabricLoader.getInstance().getConfigDir().resolve("entity-render-control.json");
-    private static volatile Set<EntityType<?>> hiddenTypes = Set.of();
+    private static volatile Map<EntityType<?>, Integer> rules = Map.of();
     private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId(1800);
     static Preferences preferences;
     static KeyMapping toggleKey;
@@ -49,22 +49,28 @@ public final class RenderControl implements ClientModInitializer {
     }
 
     public static boolean hidden(EntityType<?> type) {
-        return hiddenTypes.contains(type);
+        return Integer.valueOf(0).equals(rules.get(type));
+    }
+
+    public static boolean hidden(Entity entity, double x, double y, double z) {
+        Integer limit = rules.get(entity.getType());
+        return limit != null && (limit == 0 || Preferences.beyond(limit, entity.distanceToSqr(x, y, z)));
     }
 
     static void refreshVisibility() {
-        if (!preferences.enabled || preferences.hidden().isEmpty()) {
-            hiddenTypes = Set.of();
+        if (!preferences.enabled) {
+            rules = Map.of();
             return;
         }
-        Set<EntityType<?>> resolved = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (String value : preferences.hidden()) {
-            Identifier id = Identifier.tryParse(value);
-            if (id != null) {
-                BuiltInRegistries.ENTITY_TYPE.getOptional(id).ifPresent(resolved::add);
-            }
-        }
-        hiddenTypes = resolved;
+        // Zero always hides the type. Positive limits apply only to world entities.
+        var resolved = new IdentityHashMap<EntityType<?>, Integer>();
+        var limits = preferences.limits();
+        BuiltInRegistries.ENTITY_TYPE.forEach(type -> {
+            String id = BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
+            if (preferences.hidden().contains(id)) resolved.put(type, 0);
+            else if (limits.containsKey(id)) resolved.put(type, limits.get(id));
+        });
+        rules = resolved;
     }
 
     static boolean commit() {

@@ -23,6 +23,38 @@ final class Preferences {
     String active = DEFAULT;
     Map<String, Set<String>> profiles = new LinkedHashMap<>(Map.of(DEFAULT, new TreeSet<>()));
 
+    Map<String, Map<String, Integer>> distances = new LinkedHashMap<>();
+
+    Map<String, Integer> limits() {
+        return distances.computeIfAbsent(active, key -> new LinkedHashMap<>());
+    }
+
+    void storeProfile(String name, boolean rename) {
+        var types = new TreeSet<>(hidden());
+        var ranges = new LinkedHashMap<>(limits());
+        if (rename) {
+            removeActive();
+        }
+        profiles.put(name, types);
+        distances.put(name, ranges);
+        active = name;
+    }
+
+    void removeActive() {
+        profiles.remove(active);
+        distances.remove(active);
+        active = DEFAULT;
+    }
+
+    void setHidden(java.util.Collection<String> ids, boolean hide) {
+        if (hide) hidden().addAll(ids);
+        else hidden().removeAll(ids);
+    }
+
+    static boolean beyond(int blocks, double squaredDistance) {
+        return squaredDistance > (double) blocks * blocks;
+    }
+
     Set<String> hidden() {
         return profiles.get(active);
     }
@@ -41,6 +73,10 @@ final class Preferences {
             if (!data.profiles.containsKey(data.active)) {
                 data.active = DEFAULT;
             }
+            if (data.distances == null) data.distances = new LinkedHashMap<>();
+            data.distances.keySet().retainAll(data.profiles.keySet());
+            data.distances.values().removeIf(java.util.Objects::isNull);
+            data.distances.values().forEach(map -> map.values().removeIf(n -> n == null || n <= 0));
             return data;
         } catch (IOException | RuntimeException ex) {
             LOGGER.warn("Could not read {}", path, ex);

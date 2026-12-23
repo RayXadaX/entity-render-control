@@ -14,7 +14,7 @@ abstract class LevelExtractorMixin {
     @Inject(method = "isEntityVisible", at = @At("HEAD"), cancellable = true)
     private void entityRenderControl$filter(Entity entity, Frustum frustum, double x, double y, double z,
             float partialTick, long time, CallbackInfoReturnable<Boolean> callback) {
-        if (RenderControl.hidden(entity.getType())) {
+        if (RenderControl.hidden(entity, x, y, z)) {
             callback.setReturnValue(false);
         }
     }

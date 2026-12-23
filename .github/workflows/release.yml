@@ -1,0 +1,36 @@
+name: Publish release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build and test
+        run: ./gradlew build --no-daemon
+      - name: Publish installable JAR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          jars=(build/libs/entity-render-control-"${tag#v}"+[0-9]*.jar)
+          jar=$(printf '%s\n' "${jars[@]}" | grep -v -- '-sources.jar$')
+          test -f "$jar"
+          mc="${jar##*+}"
+          awk -v version="${tag#v}" '/^## / {show=($2==version); next} show' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          gh release create "$tag" "$jar" --verify-tag --title "Entity Render Control ${tag#v} for Minecraft ${mc%.jar}" --notes-file notes.md
